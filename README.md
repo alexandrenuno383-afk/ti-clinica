@@ -40,7 +40,8 @@ bash bench/run_all.sh
 São 120 corridas: 20 repetições de A/B com 0 %, 80 % e 99 % de acertos, a 50 pedidos/s, por
 ordem aleatória dentro de cada repetição. **O número de repetições fica decidido antes de
 medir**; parar quando o resultado agrada enviesa-o. Cada corrida mede 2 minutos e pode levar
-vários na máquina do grupo, por isso o total demora várias horas. Pode interromper-se com Ctrl+C e
+vários na máquina do grupo, por isso o total demorou
+perto de seis horas (cerca de 2,9 minutos por corrida). Pode interromper-se com Ctrl+C e
 voltar a lançar: as corridas já registadas são saltadas.
 
 Para experimentar tudo em poucos minutos, sem valor para o artigo:
@@ -136,6 +137,11 @@ O código está no commit `7d66c64`; os dados continuam em `data/results-final.c
 
 Com 99 % e com 80 % de acertos, o intervalo apanha o limiar da hipótese: o resultado é
 **inconclusivo**, e não "hipótese não confirmada" como estava escrito.
+
+## Artigo
+
+`artigo/artigo.tex`, no modelo de conferência do IEEE (`IEEEtran`), e o PDF gerado. Com o LaTeX
+instalado: `cd artigo && pdflatex artigo && pdflatex artigo`.
 
 ## Autores
 

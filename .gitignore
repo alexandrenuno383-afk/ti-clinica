@@ -6,3 +6,6 @@ results/
 results-clinica/
 .clinica/
 pilot/
+artigo/*.aux
+artigo/*.log
+artigo/*.out
