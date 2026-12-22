@@ -5,12 +5,13 @@ import exec from 'k6/execution';
 const BASE = __ENV.BASE_URL || 'http://web:8000';
 const VARIANT = __ENV.VARIANT || 'A';
 const HIT = parseFloat(__ENV.HIT_RATE || '0.99');
+const TOKEN = __ENV.TOKEN;
 const PHASE = __ENV.PHASE || 'measure';          // warmup | measure
 const RATE = parseInt(__ENV.RATE || '50');
 const WARMUP_S = parseInt(__ENV.WARMUP_S || '15');
 const MEASURE_S = parseInt(__ENV.MEASURE_S || '120');
 
-const HOT = 1000;                 // IDs 1..1000 (conjunto quente)
+const HOT = 1000;                 // clientes com IDs 1..1000 (conjunto quente)
 const TOTAL = 10000;
 const COLD = TOTAL - HOT;         // IDs 1001..10000 (frios)
 
@@ -22,7 +23,9 @@ if (RATE * (WARMUP_S + MEASURE_S) > COLD) {
   throw new Error('IDs frios insuficientes para esta duração/taxa');
 }
 
-const PATH = VARIANT === 'B' ? '/api/v1/users-cached/' : '/api/v1/users/';
+const PATH = VARIANT === 'B' ? '/api/v1/animais-cached/' : '/api/v1/animais/';
+// O mesmo `name` para todos os IDs: senão o k6 cria uma série de métricas por URL
+const PARAMS = { headers: { Authorization: `Bearer ${TOKEN}` }, tags: { name: PATH } };
 
 export const options = {
   scenarios: {
@@ -56,6 +59,6 @@ export default function () {
   } else {
     id = HOT + 1 + n;                             // frio, único (n nunca se repete)
   }
-  const res = http.get(`${BASE}${PATH}${id}/`);
+  const res = http.get(`${BASE}${PATH}?dono=${id}`, PARAMS);
   check(res, { 'status 200': (r) => r.status === 200 });
 }

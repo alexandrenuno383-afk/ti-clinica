@@ -1,36 +1,35 @@
-# Benchmark de cache-aside para utilizadores
+# Benchmark de cache-aside num endpoint real da clínica
 
-Aplicação Django REST Framework com PostgreSQL, Redis e Gunicorn. O modelo de autenticação
-principal é `accounts.User`, baseado no `AbstractUser` do Django e guardado em
-`accounts_user`. A API de benchmark devolve os campos do estudo, exceto `password`.
+**Pergunta:** guardar em Redis a resposta de `GET /api/v1/animais/?dono={id}` reduz o p95 da
+latência em pelo menos 50 % quando 99 % dos pedidos acertam na cache, e quanto reduz com 80 %?
+
+**Hipótese:** redução de pelo menos 50 % com 99 % de acertos; positiva, mas menor do que 50 %,
+com 80 %.
+
+O que se mede é o backend do projeto [clinica](https://github.com/alexandrenuno383-afk/clinica),
+com as definições de produção e o código fixado num commit (`bench/obter_clinica.sh`). O
+endpoint devolve os animais de um cliente, com o nome do dono, autenticação JWT, papel e
+paginação.
+
+| Variante | Endpoint | Queries por pedido |
+|---|---|---:|
+| A, direta | `GET /api/v1/animais/?dono={id}`, sem alterações | 5 |
+| B, cache-aside | `GET /api/v1/animais-cached/?dono={id}` (`estudo/views.py`) | 2 num acerto, 5 numa falha |
+
+A variante B herda a vista da clínica: a autenticação e o papel são verificados sempre, antes
+da cache. A pasta `estudo/` só existe neste repositório; a aplicação entregue não muda.
 
 ## Preparação
 
-Com Docker Compose disponível:
+Com Docker Compose, `git` e `curl`:
 
 ```sh
-docker compose up -d --build
-bash bench/prepare.sh
+bash bench/obter_clinica.sh && docker compose up -d --build && bash bench/prepare.sh
 ```
 
-Tudo numa só linha:
-
-```sh
-docker compose up -d --build && bash bench/prepare.sh && bash bench/run_all.sh
-```
-
-`prepare.sh` aplica migrações, recria 10000 utilizadores sintéticos com seed fixa, limpa o
-Redis lógico 1 e reinicia as estatísticas de `pg_stat_statements`. A seed usa passwords
-inutilizáveis e endereços `example.test`; não são contas reais.
-
-## Endpoints
-
-- Direto: `GET /api/v1/users/{id}/`
-- Cache-aside: `GET /api/v1/users-cached/{id}/`
-
-IDs 1–1000 formam o conjunto quente. Os restantes IDs são usados uma única vez por corrida
-como conjunto frio. O cache guarda o JSON já serializado durante 300 segundos.
-No domínio da clínica, os utilizadores medidos são os clientes.
+`prepare.sh` cria 10 000 clientes sintéticos (IDs 1–10000) com 1 a 5 animais cada, sempre os
+mesmos, e confirma que A e B dão a mesma resposta. Os clientes 1–1000 são o conjunto quente;
+os restantes usam-se uma só vez por corrida. A cache guarda o JSON durante 300 segundos.
 
 ## Corridas
 
@@ -38,23 +37,22 @@ No domínio da clínica, os utilizadores medidos são os clientes.
 bash bench/run_all.sh
 ```
 
-O script executa 30 corridas: cinco repetições de cada combinação A/B e 0%, 80% e 99% de
-acerto, à taxa configurada de 50 pedidos/s. A duração observada da corrida completa nesta
-máquina é cerca de 3,5 horas (aproximadamente 7 minutos por corrida). A corrida curta
-`REPS=1 MEASURE_S=30 WARMUP_S=5 bash bench/run_all.sh`, com seis combinações, demora cerca
-de 4 minutos, sem contar a preparação dos containers.
+São 120 corridas: 20 repetições de A/B com 0 %, 80 % e 99 % de acertos, a 50 pedidos/s, por
+ordem aleatória dentro de cada repetição. **O número de repetições fica decidido antes de
+medir**; parar quando o resultado agrada enviesa-o. Cada corrida mede 2 minutos e pode levar
+vários na máquina do grupo, por isso o total é de 5 a 14 horas. Pode interromper-se com Ctrl+C e
+voltar a lançar: as corridas já registadas são saltadas.
 
-Os resultados brutos ficam em `results/`; os dados usados na análise final estão em
-`data/results-final.csv`.
-Depois das corridas, gera o CSV final a partir dos resultados recolhidos:
+Para experimentar tudo em poucos minutos, sem valor para o artigo:
 
 ```sh
-awk -F, 'NR==1 || $6==6001' results/results.csv > data/results-final.csv
+RESULTS_DIR=pilot REPS=1 WARMUP_S=5 MEASURE_S=30 bash bench/run_all.sh
 ```
 
 ## Ambiente de medição
 
-Dados recolhidos nesta máquina:
+A máquina do grupo. As versões do Docker e as imagens são as da primeira versão do estudo;
+confirmar antes de publicar as novas medições:
 
 - CPU: AMD Ryzen 5 5500U with Radeon Graphics; 6 núcleos físicos, 2 threads por núcleo.
 - CPUs visíveis no WSL (`nproc`): 12.
@@ -71,37 +69,37 @@ Dados recolhidos nesta máquina:
 
 ## Análise
 
-Instala as dependências de análise fora do ambiente da aplicação e gera o resumo e figuras:
-
 ```sh
 python3 -m venv .venv-analysis
 . .venv-analysis/bin/activate
 pip install -r requirements-analysis.txt
-python3 bench/summarize.py
-python3 bench/plot.py
+cp results-clinica/results.csv data/results-clinica.csv
+python3 bench/summarize.py data/results-clinica.csv --summary data/summary-clinica.csv
+python3 bench/plot.py data/results-clinica.csv --figures figures/clinica
 ```
 
-Por omissão, ambos os scripts leem `data/results-final.csv`; também aceitam um CSV como
-argumento. `summarize.py` mantém a tabela de p95, redução, IQR, acerto real e consultas SQL,
-imprime média, desvio padrão amostral e mediana de p50, p95 e avg por variante/taxa, e grava
-os valores em `data/summary.csv`. `plot.py` gera `figures/fig1_latencia.png` (p50 e p95 em
-painéis lado a lado, barras A/B e desvio padrão) e `figures/fig2_sql.png` (consultas SQL por
-pedido, A/B por taxa); ambas as figuras são gravadas a 300 dpi com fundo branco.
+`summarize.py` calcula a redução do p95 em cada par A/B da mesma repetição, a média das
+reduções e o intervalo de confiança de 95 % (t de Student). A conclusão sai do intervalo:
+**confirmada** se ficar todo dentro da previsão, **rejeitada** se ficar todo fora e
+**inconclusiva** se apanhar o limiar.
 
 ## Resultados
 
-Média ± desvio padrão amostral, em milissegundos, calculados a partir das cinco repetições:
+**As medições do endpoint da clínica ainda não foram feitas.**
 
-| Acerto | Variante | p50 (ms) | p95 (ms) |
-|---:|:---:|---:|---:|
-| 0% | A | 5,735 ± 0,116 | 7,290 ± 0,147 |
-| 0% | B | 7,003 ± 0,028 | 8,918 ± 0,111 |
-| 80% | A | 5,607 ± 0,211 | 7,363 ± 0,296 |
-| 80% | B | 2,779 ± 0,041 | 7,522 ± 0,146 |
-| 99% | A | 5,664 ± 0,130 | 7,310 ± 0,159 |
-| 99% | B | 2,661 ± 0,051 | 3,935 ± 0,467 |
+### Primeira versão do estudo
 
-Hipótese **não confirmada**: a mediana da redução do p95 foi de 48,5% para 99% de acertos, ficando abaixo do limiar de 50%, e de −2,9% para 80% de acertos, correspondendo a uma degradação da latência. O critério de confirmação exige uma redução igual ou superior a 50% para 99% de acertos e uma redução positiva, mas inferior a 50%, para 80% de acertos. Assim, nenhum dos dois cenários confirmou a hipótese.
+Media `GET /api/v1/users/{id}/` numa aplicação à parte, com um `User` genérico e uma só query.
+O código está no commit `7d66c64`; os dados continuam em `data/results-final.csv` e `results/`.
+
+| Acerto | Redução média do p95 (n = 5) | IC 95 % |
+|---:|---:|---:|
+| 0 % | −22,3 % | −23,7 a −21,0 |
+| 80 % | −2,3 % | −7,4 a 2,8 |
+| 99 % | 46,2 % | 38,5 a 53,8 |
+
+Com 99 % e com 80 % de acertos, o intervalo apanha o limiar da hipótese: o resultado é
+**inconclusivo**, e não "hipótese não confirmada" como estava escrito.
 
 ## Autores
 

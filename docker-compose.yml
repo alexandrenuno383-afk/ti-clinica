@@ -1,33 +1,44 @@
-name: ti-clinica
+# O backend real da clínica (código em .clinica/, ver bench/obter_clinica.sh), com as mesmas
+# versões do compose.prod.yaml, mais a pasta estudo/, que acrescenta só a variante com cache.
+name: ti-clinica-estudo
 
 services:
   db:
-    image: postgres:18.6
+    image: postgres:16
     command: postgres -c shared_preload_libraries=pg_stat_statements
     environment:
       POSTGRES_DB: clinic
       POSTGRES_USER: clinic
       POSTGRES_PASSWORD: clinic
     volumes:
-      - pgdata:/var/lib/postgresql
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U clinic -d clinic"]
       interval: 3s
       retries: 10
 
   redis:
-    image: redis:8.10.3
+    image: redis:7-alpine
 
   web:
-    build: .
-    command: gunicorn config.wsgi:application --workers 2 --bind 0.0.0.0:8000
+    image: clinica-estudo
+    build: .clinica
     environment:
-      POSTGRES_HOST: db
-      REDIS_URL: redis://redis:6379/1
+      DJANGO_SETTINGS_MODULE: estudo.settings
+      SECRET_KEY: so-para-o-benchmark-local-sem-dados-reais-0123456789
+      ALLOWED_HOSTS: "*"
+      SECURE_SSL_REDIRECT: "False"
+      DATABASE_URL: postgres://clinic:clinic@db:5432/clinic
+      REDIS_URL: redis://redis:6379
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - .:/app
+      - ./estudo:/app/estudo:ro
+    # A clínica escreve uma linha por pedido: sem limite, 120 corridas enchiam o disco
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
     depends_on:
       db:
         condition: service_healthy
