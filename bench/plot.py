@@ -28,7 +28,7 @@ def style_axis(axis):
     axis.tick_params(labelsize=8)
 
 
-def plot_latency(groups):
+def plot_latency(groups, output_dir):
     positions = list(range(len(HIT_RATES)))
     width = 0.34
     fig, axes = plt.subplots(1, 2, figsize=(7.05, 2.65), sharex=True)
@@ -55,11 +55,11 @@ def plot_latency(groups):
         axis.legend(frameon=False, fontsize=7, loc="upper right")
 
     fig.tight_layout(w_pad=1.3)
-    fig.savefig(OUTPUT_DIR / "fig1_latencia.png", dpi=300, facecolor="white", bbox_inches="tight")
+    fig.savefig(output_dir / "fig1_latencia.png", dpi=300, facecolor="white", bbox_inches="tight")
     plt.close(fig)
 
 
-def plot_sql(groups):
+def plot_sql(groups, output_dir):
     positions = list(range(len(HIT_RATES)))
     width = 0.42
     fig, axis = plt.subplots(figsize=(4.8, 2.65))
@@ -82,20 +82,21 @@ def plot_sql(groups):
     axis.legend(frameon=False, fontsize=7)
     style_axis(axis)
     fig.tight_layout()
-    fig.savefig(OUTPUT_DIR / "fig2_sql.png", dpi=300, facecolor="white", bbox_inches="tight")
+    fig.savefig(output_dir / "fig2_sql.png", dpi=300, facecolor="white", bbox_inches="tight")
     plt.close(fig)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Gera figuras dos resultados do benchmark.")
     parser.add_argument("input", nargs="?", default=DEFAULT_INPUT)
+    parser.add_argument("--figures", type=Path, default=OUTPUT_DIR)
     args = parser.parse_args()
 
     groups = load_results(args.input)
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    plot_latency(groups)
-    plot_sql(groups)
-    print(f"Figuras gravadas em {OUTPUT_DIR}/fig1_latencia.png e {OUTPUT_DIR}/fig2_sql.png")
+    args.figures.mkdir(parents=True, exist_ok=True)
+    plot_latency(groups, args.figures)
+    plot_sql(groups, args.figures)
+    print(f"Figuras gravadas em {args.figures}/fig1_latencia.png e {args.figures}/fig2_sql.png")
 
 
 if __name__ == "__main__":
