@@ -1,0 +1,373 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[portuguese]{babel}
+\usepackage{amsmath,graphicx,booktabs,array,url,listings,cite}
+\usepackage{flushend}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Impacto de Cache-Aside com Redis na Latência de um Endpoint Real de uma Clínica Veterinária},pdfauthor={Nuno Alexandre; Tiago Ribeiro},pdflang=pt-PT}
+\graphicspath{{../figures/clinica/}}
+\renewcommand{\IEEEkeywordsname}{Palavras-chave}
+\addto\captionsportuguese{\renewcommand{\tablename}{Tabela}\renewcommand{\figurename}{Fig.}\renewcommand{\abstractname}{Resumo}\renewcommand{\refname}{Referências}}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,breaklines=true,frame=tb,framesep=3pt,aboveskip=6pt,belowskip=6pt,literate={á}{{\'a}}1 {ã}{{\~a}}1 {ç}{{\c c}}1 {é}{{\'e}}1 {ó}{{\'o}}1}
+\hyphenation{cache pa-gi-na-ção}
+\begin{document}
+
+\title{Impacto de Cache-Aside com Redis na Latência de um Endpoint Real de uma Clínica Veterinária}
+\author{\IEEEauthorblockN{Nuno Alexandre}
+\IEEEauthorblockA{\textit{Mestrado em Engenharia Informática}\\
+\textit{ISLA Gaia}\\
+A22607462}
+\and
+\IEEEauthorblockN{Tiago Ribeiro}
+\IEEEauthorblockA{\textit{Mestrado em Engenharia Informática}\\
+\textit{ISLA Gaia}\\
+A22607558}}
+\maketitle
+
+\begin{abstract}
+Este trabalho mede se vale a pena guardar em Redis, com a estratégia cache-aside, a resposta de um endpoint real de uma aplicação de gestão de uma clínica veterinária: a lista dos animais de um cliente. A hipótese previa uma redução do percentil 95 (p95) da latência de pelo menos 50\,\% com 99\,\% de acertos na cache, e uma redução positiva, mas inferior a 50\,\%, com 80\,\%. Comparámos o endpoint sem cache e com cache, com 10\,000 clientes sintéticos e 50 pedidos por segundo, em 120 corridas de dois minutos (20 repetições por condição). Com 99\,\% de acertos, o p95 desceu em média 33,2\,\% (intervalo de confiança de 95\,\%: 30,5 a 35,9), pelo que a hipótese é rejeitada. Com 80\,\%, desceu 6,0\,\% (2,7 a 9,2). Sem acertos, a mediana da latência piorou 4,8\,\%. Mesmo num acerto, cada pedido continua a verificar o utilizador e o papel na base de dados, trabalho que esta cache não evita. Com estes números, a decisão para o projeto é não introduzir a cache neste endpoint.
+\end{abstract}
+\begin{IEEEkeywords}
+Redis, PostgreSQL, Django, cache-aside, latência p95, benchmarking
+\end{IEEEkeywords}
+
+\section{Introdução}
+Guardar em memória o resultado de uma consulta é uma das primeiras ideias quando uma API parece lenta. Mertz et al. descrevem os ganhos possíveis da cache ao nível da aplicação, mas também a dificuldade de a desenhar e manter \cite{mertz}. Uma cache é mais um serviço para operar, e uma cópia dos dados que pode ficar desatualizada. Antes de aceitar esse custo, convém saber quanto se ganha.
+
+O projeto da unidade curricular é uma aplicação de gestão de uma clínica veterinária, com um backend em Django e PostgreSQL \cite{clinica}. A decisão estudada é concreta: devemos guardar em Redis a lista dos animais de um cliente? É uma leitura com relações entre tabelas, autenticação, verificação do papel e paginação, ou seja, uma lista típica da aplicação.
+
+Na estratégia cache-aside, a aplicação procura primeiro na cache. Se encontrar a resposta (um acerto), devolve-a. Se não encontrar (uma falha), consulta a base de dados, devolve o resultado e guarda-o para a próxima vez. Uma falha custa por isso mais do que um pedido sem cache, e o ganho depende da proporção de acertos.
+
+\subsection{Pergunta de investigação}
+{\raggedright\textit{Guardar em Redis a resposta do endpoint} \texttt{/api/v1/animais/?dono=\{id\}} \textit{reduz o p95 da latência em pelo menos 50\,\% quando 99\,\% dos pedidos acertam na cache, e quanto o reduz com 80\,\%?}\par}
+
+\subsection{Hipótese}
+\begin{itemize}
+\item \textbf{Com 99\,\% de acertos}, o p95 reduz-se pelo menos 50\,\%, porque quase todos os pedidos evitam as consultas aos animais e a construção da resposta.
+\item \textbf{Com 80\,\% de acertos}, reduz-se menos de 50\,\%, mas a redução é positiva. As falhas são 20\,\% dos pedidos, mais do que os 5\,\% que ficam acima do p95.
+\end{itemize}
+A condição de 0\,\% de acertos serve de controlo. Mostra o custo da cache quando ela não ajuda, e não se esperava dela uma melhoria.
+
+\subsection{O que mudou desde o rascunho}
+O rascunho media a leitura de um utilizador por identificador, numa aplicação à parte, com uma só consulta SQL e cinco repetições. O feedback do professor pediu um endpoint real da clínica, com relações, o limiar dos 50\,\% na própria pergunta, e mais repetições com um intervalo de confiança. O estudo foi refeito nesses três pontos. O limiar de 50\,\% não foi alterado. A Secção~\ref{sec:rascunho} compara as duas versões.
+
+\section{Contexto e trabalho relacionado}
+\subsection{Cache ao nível da aplicação}
+A documentação do Redis descreve a cache-aside como uma forma de guardar leituras da base de dados, com a desatualização limitada por um tempo de vida (TTL) \cite{redis}. O Django inclui uma interface de cache com suporte para Redis \cite{django}, que é a usada neste estudo.
+
+Nishtala et al. descrevem o mesmo padrão no Facebook, com Memcached em vez de Redis, sob o nome de \textit{demand-filled look-aside cache} \cite{nishtala}. O artigo trata também a invalidação e a coerência entre a cache e a base de dados. A escala é muito diferente da nossa, mas o mecanismo é o mesmo, e as dificuldades também: depois de uma escrita, a cópia guardada deixa de estar certa.
+
+\subsection{Porquê o percentil 95}
+Uma média esconde os pedidos lentos. Dean e Barroso mostram a importância da cauda da distribuição em serviços interativos e notam que a cache não a resolve por si só \cite{dean}. Kasture e Sanchez propõem o TailBench, uma metodologia para avaliar aplicações sensíveis à latência através dos percentis altos \cite{tailbench}. Usamos o p95 como métrica principal, e o p50 e o p99 para perceber o que se passa no resto da distribuição.
+
+A relação entre a taxa de acerto e o p95 é central neste estudo. Se as falhas forem mais lentas do que os acertos e representarem mais de 5\,\% dos pedidos, o p95 é a latência de uma falha. Só abaixo de 5\,\% de falhas é que passa a ser a de um acerto.
+
+\subsection{Gerar carga e analisar medições}
+Schroeder et al. distinguem geradores de carga abertos, em que os pedidos chegam a um ritmo próprio, de geradores fechados, em que cada utilizador espera pela resposta antes de voltar a pedir, e mostram que a escolha altera muito os resultados \cite{schroeder}. Num modelo fechado, um servidor lento recebe menos pedidos, o que favorece a variante mais lenta. Usamos por isso um modelo aberto.
+
+Georges et al. mostram que conclusões tiradas sem tratar a variabilidade entre execuções podem estar erradas, e defendem o uso de intervalos de confiança \cite{georges}. O trabalho é sobre programas Java, mas o princípio aplica-se aqui, e foi o que faltou ao rascunho.
+
+\section{Método}
+\subsection{O endpoint medido}
+O endpoint \texttt{GET /api/v1/animais/?dono=\{id\}} devolve os animais de um cliente. É usado com um token JWT e responde a três papéis, com regras diferentes: o cliente vê os seus animais, o veterinário os das suas consultas, e o gestor todos. A resposta é paginada. Cada animal traz o nome, a espécie, a raça, a data de nascimento e o nome do dono, que vem de outra tabela.
+
+Foi escolhido por juntar o que a leitura do rascunho não tinha: uma relação entre tabelas, paginação, autenticação e regras por papel. É também uma leitura candidata a cache, porque os dados de um animal mudam pouco.
+
+\subsection{As duas variantes}
+A \textbf{variante A} é o endpoint da clínica, sem alterações. A \textbf{variante B} herda a mesma vista e acrescenta a cache. As duas correm no mesmo processo, com as definições de produção do projeto e o código fixado no commit \texttt{5582ae4}. A parte essencial da variante B é esta:
+
+\begin{lstlisting}
+corpo = cache.get(chave)
+if corpo is None:
+    resposta = super().list(request)
+    corpo = JSONRenderer().render(resposta.data)
+    cache.set(chave, corpo, 300)
+return HttpResponse(corpo,
+    content_type="application/json")
+\end{lstlisting}
+
+A autenticação e as permissões correm sempre, antes de a cache ser consultada. É uma escolha necessária: a aplicação só pode decidir se devolve a resposta depois de saber quem a pede. A Tabela~\ref{tab:queries} mostra o que um acerto evita. Além das três consultas, evita também a conversão dos objetos em JSON.
+
+\begin{table}[tb]
+\caption{Consultas SQL de cada pedido}
+\label{tab:queries}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Consulta & A & B, acerto & B, falha\\
+\midrule
+Utilizador do token & sim & sim & sim\\
+Papel (grupos) & sim & sim & sim\\
+Validação do dono pedido & sim & não & sim\\
+Contagem para a paginação & sim & não & sim\\
+Animais, com o dono & sim & não & sim\\
+\midrule
+Total & 5 & 2 & 5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Antes das corridas, o script de preparação confirma, numa amostra de clientes, que as duas variantes devolvem exatamente a mesma resposta, com a cache vazia e com a cache preenchida.
+
+\subsection{Dados}
+A base de dados tem 10\,000 clientes sintéticos, com identificadores de 1 a 10\,000 e entre 1 e 5 animais cada um. São gerados com uma semente fixa (42), por isso são sempre os mesmos. Os animais são gravados por ordem baralhada, para os de um cliente não ficarem juntos no disco. Os pedidos são feitos com a conta de um gestor, que pode ver os animais de qualquer cliente.
+
+\subsection{Controlo da taxa de acerto}
+Os clientes de 1 a 1000 formam o conjunto quente, carregado na cache antes de cada corrida. Os restantes são frios, e cada um é pedido uma única vez na medição. Uma função determinística decide se cada pedido é quente ou frio, com a probabilidade igual à taxa pretendida: 0\,\%, 80\,\% ou 99\,\%. A sequência de pedidos é a mesma nas duas variantes e em todas as repetições. O TTL é de 300 segundos, mais do que dura uma corrida, por isso nenhuma entrada expira a meio.
+
+A taxa real é calculada com os contadores de acertos e falhas do próprio Redis.
+
+\subsection{Carga e execução}
+A carga é gerada pelo k6, com o executor \texttt{constant-arrival-rate} \cite{k6}, a 50 pedidos por segundo. É um modelo aberto: se o servidor abrandar, os pedidos continuam a chegar. Quando o k6 não consegue lançar um pedido a tempo, regista-o como perdido, e esse número é guardado em cada corrida.
+
+Cada corrida segue sempre os mesmos passos:
+\begin{enumerate}
+\item limpar a cache e carregar o conjunto quente;
+\item aquecer durante 15 segundos, sem contar para os resultados;
+\item pôr a zero os contadores do Redis e do PostgreSQL;
+\item medir durante 120 segundos;
+\item guardar os resultados numa linha de um ficheiro CSV.
+\end{enumerate}
+
+Há seis condições (duas variantes e três taxas de acerto) e 20 repetições, num total de 120 corridas. Em cada repetição, a ordem das seis é aleatória, para que uma perturbação do computador não calhe sempre à mesma. O número de repetições foi fixado antes de medir. Parar quando o resultado agrada enviesa a conclusão.
+
+\subsection{Ambiente}
+Tudo correu num portátil com um processador AMD Ryzen 5 5500U (6 núcleos, 12 threads) e 5,5~GiB de memória visível, em Ubuntu 26.04.1 sobre WSL2 (kernel 6.18.33.2) e Docker 29.8.1. Uma CPU ficou reservada para o k6 e as outras 11 para a aplicação, o PostgreSQL e o Redis. A Tabela~\ref{tab:versoes} indica as versões. As medições foram feitas a 22 de dezembro de 2026 e demoraram perto de seis horas.
+
+\begin{table}[tb]
+\caption{Versões do software medido}
+\label{tab:versoes}
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Componente & Versão\\
+\midrule
+Python (imagem) & 3.13-slim\\
+Django / DRF & 5.2.18 / 3.18.3\\
+Gunicorn & 23.0.0, com 3 processos\\
+psycopg / redis (cliente) & 3.3.6 / 8.2.1\\
+PostgreSQL (imagem) & 16\\
+Redis (imagem) & 7-alpine\\
+k6 & 2.3.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Métricas}
+O k6 regista o p50, o p95 e o p99 da latência, os erros e os pedidos perdidos. As consultas SQL por pedido vêm da extensão \texttt{pg\_stat\_statements} do PostgreSQL \cite{pgss}: contam-se as chamadas às tabelas da aplicação durante a medição e divide-se pelo número de pedidos.
+
+\subsection{Análise e critério de decisão}
+Em cada repetição, a corrida B é comparada com a corrida A da mesma taxa de acerto:
+\begin{equation}
+R = \frac{p95_A - p95_B}{p95_A} \times 100
+\end{equation}
+Um valor positivo é uma melhoria. Das 20 reduções calcula-se a média e o intervalo de confiança (IC) de 95\,\%, com a distribuição t de Student. A decisão sai do intervalo:
+\begin{itemize}
+\item \textbf{confirmada}, se ficar todo dentro da previsão;
+\item \textbf{rejeitada}, se ficar todo fora;
+\item \textbf{inconclusiva}, se apanhar o limiar.
+\end{itemize}
+Este critério substitui o do rascunho, que comparava a mediana de cinco repetições com o limiar sem considerar a incerteza. Ficou escrito no repositório antes das medições finais.
+
+\section{Resultados}
+\subsection{Validade das corridas}
+As 120 corridas somam 720\,114 pedidos, sem nenhum erro HTTP. Em 119 não houve pedidos perdidos. Na restante (variante A, 0\,\% de acertos, repetição 11), perderam-se 6 pedidos.
+
+As taxas de acerto reais foram de 98,9\,\%, 79,85\,\% e 0,02\,\%, iguais em todas as repetições. Os 0,02\,\% correspondem a um único acerto em cada corrida. A explicação está na contagem do k6: em 120 segundos a 50 por segundo lança 6001 pedidos, e não 6000. Pela mesma razão, o aquecimento lança um pedido a mais, e o primeiro cliente da medição repete o último do aquecimento.
+
+\subsection{Consultas à base de dados}
+A variante A fez sempre 5 consultas por pedido. A variante B fez 5,00 sem acertos, 2,60 com 80\,\% e 2,03 com 99\,\%. São os valores esperados pela Tabela~\ref{tab:queries}: com uma taxa de acerto $h$, a variante B deve fazer $5 - 3h$ consultas. A Fig.~\ref{fig:sql} mostra-os. A cache funcionou como desenhada, e com 99\,\% de acertos a base de dados recebeu menos 59\,\% de consultas.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.92\columnwidth]{fig2_sql.pdf}
+\caption{Consultas SQL por pedido nas duas variantes. Não há barras de erro visíveis porque o valor foi praticamente igual em todas as repetições.}
+\label{fig:sql}
+\end{figure}
+
+\subsection{Latência}
+A Tabela~\ref{tab:lat} e a Fig.~\ref{fig:lat} apresentam as latências. A Tabela~\ref{tab:red} apresenta as reduções emparelhadas, e a Fig.~\ref{fig:red} mostra a do p95 em cada um dos pares.
+
+\begin{table}[tb]
+\caption{Latência em milissegundos: média (desvio-padrão), n = 20}
+\label{tab:lat}
+\centering
+\begin{tabular}{@{}rcrrr@{}}
+\toprule
+Acerto & Var. & \multicolumn{1}{c}{p50} & \multicolumn{1}{c}{p95} & \multicolumn{1}{c}{p99}\\
+\midrule
+0\,\% & A & 26,8 (0,4) & 32,1 (5,9) & 58,9 (90,2)\\
+ & B & 28,1 (0,3) & 32,2 (2,4) & 41,1 (8,7)\\
+80\,\% & A & 27,0 (0,6) & 31,0 (2,9) & 39,0 (8,4)\\
+ & B & 18,8 (0,3) & 28,9 (0,5) & 37,9 (31,6)\\
+99\,\% & A & 27,0 (0,4) & 31,8 (3,7) & 41,3 (10,4)\\
+ & B & 18,3 (0,2) & 21,0 (0,6) & 27,7 (1,1)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[tb]
+\centering
+\includegraphics[width=0.92\textwidth]{fig1_latencia.pdf}
+\caption{Latência p50 e p95 por taxa de acerto. As barras são a média de 20 corridas e as linhas verticais o desvio-padrão.}
+\label{fig:lat}
+\end{figure*}
+
+\begin{table}[tb]
+\caption{Redução média da latência com cache, em percentagem, e IC de 95\,\% (n = 20 pares)}
+\label{tab:red}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rccc@{}}
+\toprule
+Acerto & p50 & p95 & p99\\
+\midrule
+0\,\% & $-$4,8 & $-$2,2 & $-$3,9\\
+ & [$-$5,4; $-$4,1] & [$-$8,1; 3,7] & [$-$21,0; 13,3]\\
+80\,\% & 30,4 & \textbf{6,0} & 5,7\\
+ & [29,7; 31,1] & [2,7; 9,2] & [$-$17,8; 29,2]\\
+99\,\% & 32,0 & \textbf{33,2} & 30,0\\
+ & [31,6; 32,5] & [30,5; 35,9] & [23,8; 36,2]\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\columnwidth]{fig3_reducao.pdf}
+\caption{Redução do p95 em cada par de corridas, com a média e o IC de 95\,\%. Abaixo de zero, a cache piorou a latência.}
+\label{fig:red}
+\end{figure}
+
+\textbf{Com 99\,\% de acertos}, o p95 desceu 33,2\,\% (IC 30,5 a 35,9), o que corresponde a 10,7~ms. A melhoria apareceu em todos os 20 pares. O intervalo fica todo abaixo de 50\,\%, por isso esta parte da hipótese é \textbf{rejeitada}.
+
+\textbf{Com 80\,\% de acertos}, o p95 desceu 6,0\,\% (IC 2,7 a 9,2), cerca de 2~ms. O intervalo fica entre 0 e 50\,\%, por isso esta parte é \textbf{confirmada}. O p50 desceu muito mais: 30,4\,\%.
+
+\textbf{Sem acertos}, o p50 piorou 4,8\,\% (IC 4,1 a 5,4), cerca de 1,3~ms, em todos os pares. No p95, o intervalo inclui o zero, e não se pode afirmar que haja diferença.
+
+Como a previsão principal falhou, a hipótese no seu conjunto é rejeitada.
+
+\subsection{Corridas perturbadas}
+Algumas corridas da variante A foram bastante mais lentas do que as outras, com o p95 a chegar aos 53~ms. O portátil não estava isolado e a causa não foi registada. Nenhuma corrida foi retirada dos resultados anteriores. Para saber se a conclusão depende delas, repetimos a análise de duas formas: sem a repetição 11, onde houve pedidos perdidos, e sem os pares em que uma das corridas tem o p95 mais de 10\,\% acima da mediana da sua condição. Este segundo filtro foi escolhido depois de ver os dados e serve apenas de verificação.
+
+\begin{table}[tb]
+\caption{Redução do p95 (\%) com e sem as corridas perturbadas}
+\label{tab:sens}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rccc@{}}
+\toprule
+Acerto & Todos os pares & Sem a rep. 11 & Sem os lentos\\
+\midrule
+0\,\% & $-$2,2 & $-$3,9 & $-$6,5\\
+ & [$-$8,1; 3,7] & [$-$8,9; 1,0] & [$-$8,4; $-$4,6]\\
+80\,\% & 6,0 & 6,2 & 3,1\\
+ & [2,7; 9,2] & [2,8; 9,6] & [1,7; 4,4]\\
+99\,\% & 33,2 & 32,3 & 31,3\\
+ & [30,5; 35,9] & [30,3; 34,4] & [29,9; 32,8]\\
+\midrule
+n & 20, 20, 20 & 19, 19, 19 & 15, 16, 17\\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\footnotesize Os valores de n seguem a ordem 0\,\%, 80\,\% e 99\,\%.
+\end{table}
+
+A Tabela~\ref{tab:sens} mostra que as duas decisões se mantêm. Mostra também que as corridas lentas, quase todas da variante A, favoreciam a cache: sem elas, o ganho com 80\,\% desce para metade, e sem acertos a perda no p95 torna-se clara.
+
+\section{Discussão}
+\subsection{Porque não se chegou aos 50\,\%}
+Com 99\,\% de acertos, o pedido típico passa de 27,0 para 18,3~ms. A cache evita três das cinco consultas e a construção do JSON, e isso vale cerca de 8,6~ms. Os restantes 18,3~ms são trabalho que ela não evita: receber o pedido, validar o token, ler o utilizador e o papel na base de dados, aceder ao Redis e devolver a resposta.
+
+Para reduzir a latência típica a metade, a cache teria de poupar cerca de 13,5~ms por pedido, e poupou 8,6. Faltaram perto de 5~ms, que só podiam vir da parte que ela não toca. Evitar 59\,\% das consultas não chegou para reduzir a latência 59\,\%, porque o tempo do pedido não é só tempo de base de dados. A hipótese falhou por não ter considerado essa parte fixa. Não medimos o tempo de cada etapa, por isso não sabemos quanto cabe à autenticação e quanto ao resto do ciclo do pedido.
+
+\subsection{Porque o p95 quase não melhora com 80\,\%}
+O p50 desce 30\,\%, mas o p95 apenas 6\,\%. Com 20\,\% de falhas, e se estas forem mais lentas do que os acertos, os 5\,\% de pedidos mais lentos são todos falhas. O p95 cai então sobre uma falha, que não beneficia da cache.
+
+Resta explicar porque melhora alguma coisa, se uma falha custa mais do que um pedido sem cache. O p95 do conjunto corresponde aqui ao percentil 75 das falhas, porque há 15 pontos de falhas abaixo dele e 5 acima. Compara-se assim uma falha moderada da variante B com um dos pedidos mais lentos da variante A. A melhoria não significa que as falhas tenham ficado mais rápidas.
+
+A consequência prática é que, neste endpoint, o p95 só ganha de forma clara se mais de 95\,\% dos pedidos acertarem. Quem olhasse apenas para o p50 ou para a média veria um ganho de 25 a 30\,\% com 80\,\% de acertos e podia concluir que a cache resolvia os pedidos lentos.
+
+\subsection{Comparação com o rascunho}
+\label{sec:rascunho}
+Os dados do rascunho foram analisados de novo com o critério atual (Tabela~\ref{tab:rasc}). Com cinco repetições, os intervalos de 80\,\% e de 99\,\% apanhavam o limiar. O rascunho dizia que a hipótese não se confirmava, mas o correto seria dizer que o resultado era inconclusivo.
+
+\begin{table}[tb]
+\caption{Redução média do p95 (\%) nas duas versões do estudo}
+\label{tab:rasc}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rcc@{}}
+\toprule
+Acerto & Rascunho (n = 5) & Final (n = 20)\\
+\midrule
+0\,\% & $-$22,3 [$-$23,7; $-$21,0] & $-$2,2 [$-$8,1; 3,7]\\
+80\,\% & $-$2,3 [$-$7,4; 2,8] & 6,0 [2,7; 9,2]\\
+99\,\% & 46,2 [38,5; 53,8] & 33,2 [30,5; 35,9]\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As duas versões não se comparam diretamente, porque mudaram o endpoint, a aplicação e as versões do software. Ainda assim, a diferença faz sentido. No rascunho o pedido demorava perto de 6~ms e não havia autenticação nem papel a verificar: um acerto evitava a única consulta que existia. No endpoint real, o pedido demora 27~ms e grande parte desse tempo mantém-se. O teste simplificado dava uma ideia exagerada do benefício da cache e também do seu custo relativo: 1,3~ms a mais pesam pouco em 27~ms, mas pesam muito em 6~ms.
+
+\subsection{A decisão para o projeto}
+\textbf{Não vamos introduzir a cache neste endpoint.} Há três razões:
+\begin{itemize}
+\item \textbf{O ganho é pequeno em termos absolutos.} No melhor caso são cerca de 11~ms no p95, numa resposta que já demora perto de 30~ms.
+\item \textbf{Exige uma taxa de acerto muito alta.} Não temos registos de utilização real, mas parece improvável que uma clínica peça os mesmos clientes tantas vezes em cinco minutos que mais de 95\,\% dos pedidos acertem.
+\item \textbf{Traz a invalidação.} Criar, editar, arquivar ou apagar um animal obrigaria a limpar a resposta guardada. Mudar o nome do dono também, porque esse nome aparece na lista. Esquecer um destes casos mostraria dados errados.
+\end{itemize}
+Há ainda uma alternativa mais barata, que é melhorar a própria consulta. Noutra lista do projeto, a das consultas marcadas, reescrever o cálculo do total reduziu a mediana de 411 para 96~ms, sem serviços novos nem dados desatualizados \cite{clinica}. Essa medição foi feita noutras condições e não se compara diretamente com esta, mas mostra por onde convém começar.
+
+A decisão mudaria se a mesma resposta fosse pedida muitas vezes, se a consulta fosse bem mais pesada ou se a base de dados estivesse no limite. Neste último caso, a redução de 5 para 2 consultas por pedido podia justificar a cache mesmo com pouco ganho na latência. Os números também apontam outro caminho a estudar: as duas consultas de autenticação e papel existem em todos os pedidos da aplicação, e não só neste.
+
+\section{Limitações e ameaças à validade}
+\begin{itemize}
+\item \textbf{Uma só máquina.} O gerador de carga, a aplicação, a base de dados e o Redis partilham o mesmo portátil, sobre WSL2. A separação das CPUs reduz a interferência, mas não a elimina. Não há latência de rede como a que existiria entre servidores.
+\item \textbf{Portátil não isolado.} Houve corridas perturbadas. A ordem aleatória, as 20 repetições e a análise da Tabela~\ref{tab:sens} limitam o seu efeito.
+\item \textbf{O p99 é pouco estável.} O desvio-padrão chega a ser maior do que a média, e com 0\,\% e 80\,\% de acertos não permite concluir nada.
+\item \textbf{Taxa de acerto imposta.} O padrão de acesso foi construído para dar 0\,\%, 80\,\% e 99\,\%. O estudo diz o que acontece com cada taxa, e não qual delas a clínica teria.
+\item \textbf{Só leituras.} Não há escritas durante as corridas, por isso o custo da invalidação foi discutido, mas não medido.
+\item \textbf{Uma carga e um endpoint.} A 50 pedidos por segundo o sistema não estava saturado. Com mais carga, poupar consultas podia ter outro peso. As percentagens não se aplicam a outros endpoints.
+\item \textbf{Pares da mesma repetição.} Os dois elementos de um par correm na mesma repetição, mas nem sempre um a seguir ao outro. O intervalo t supõe também que os pares são independentes, e as perturbações podem afetar pares vizinhos.
+\end{itemize}
+
+\section{Reprodutibilidade}
+O repositório \cite{repo} contém os scripts que descarregam o código da clínica no commit medido, criam os dados, correm as duas variantes e geram o CSV, as tabelas e as figuras. São precisos Docker, \texttt{git} e \texttt{curl}:
+
+\begin{lstlisting}
+bash bench/obter_clinica.sh
+docker compose up -d --build
+bash bench/prepare.sh
+bash bench/run_all.sh
+\end{lstlisting}
+
+As corridas podem ser interrompidas e retomadas. O README explica como fazer um teste curto, de poucos minutos, e a análise dos resultados. Os valores deste artigo vêm do ficheiro \texttt{data/results-clinica.csv}. Noutra máquina, as latências serão diferentes; as consultas por pedido e as taxas de acerto devem ser iguais.
+
+\section{Conclusão}
+Guardar em Redis a lista de animais de um cliente reduziu o p95 em 33,2\,\% com 99\,\% de acertos, com um intervalo de 30,5 a 35,9. A resposta à pergunta é não: a redução não chega aos 50\,\%. Com 80\,\% de acertos, a redução foi de 6,0\,\%.
+
+Ficam duas conclusões. A primeira é que a cache só poupa o trabalho que vem depois da autenticação e do papel, e neste endpoint isso é cerca de um terço do tempo. A segunda é que a taxa de acerto decide o que acontece ao p95: com mais de 5\,\% de falhas, os pedidos lentos continuam lentos. Para esta aplicação, o ganho não compensa a complexidade de manter a cache correta.
+
+Como trabalho futuro, faria sentido medir o tempo de cada etapa do pedido, incluir escritas com invalidação e recolher o padrão de acesso real da clínica.
+
+\section*{Declaração de utilização de IA}
+Foram usadas ferramentas de IA generativa. O ChatGPT (OpenAI) apoiou a organização da literatura e a redação do rascunho. O Claude Code (Anthropic) apoiou a implementação do benchmark, a sua adaptação ao endpoint da clínica, a análise estatística, as figuras e a redação deste artigo. O Codex (OpenAI) apoiou a preparação do ambiente de medição. As medições foram executadas na máquina de um dos autores. Os valores do texto e das tabelas foram calculados a partir do CSV das corridas, pelos scripts do repositório ou diretamente. Os autores assumem a responsabilidade pelo conteúdo.
+
+\begin{thebibliography}{00}
+\bibitem{mertz} J. Mertz, I. Nunes, L. Della Toffola, M. Selakovic, and M. Pradel, ``Satisfying increasing performance requirements with caching at the application level,'' \textit{IEEE Software}, vol. 38, no. 3, pp. 87--95, 2021, doi: 10.1109/MS.2020.3033508.
+\bibitem{clinica} N. Alexandre e T. Ribeiro, ``clinica: aplicação de gestão de uma clínica veterinária,'' 2026. [Online]. Disponível: \url{https://github.com/alexandrenuno383-afk/clinica}
+\bibitem{redis} Redis, ``Redis cache-aside,'' documentação. [Online]. Disponível: \url{https://redis.io/docs/latest/develop/use-cases/cache-aside/}
+\bibitem{django} Django Software Foundation, ``Django's cache framework,'' documentação do Django 5.2. [Online]. Disponível: \url{https://docs.djangoproject.com/en/5.2/topics/cache/}
+\bibitem{nishtala} R. Nishtala \textit{et al.}, ``Scaling Memcache at Facebook,'' in \textit{Proc. 10th USENIX Symp. Networked Systems Design and Implementation (NSDI)}, 2013, pp. 385--398.
+\bibitem{dean} J. Dean and L. A. Barroso, ``The tail at scale,'' \textit{Communications of the ACM}, vol. 56, no. 2, pp. 74--80, 2013, doi: 10.1145/2408776.2408794.
+\bibitem{tailbench} H. Kasture and D. Sanchez, ``TailBench: A benchmark suite and evaluation methodology for latency-critical applications,'' in \textit{Proc. IEEE Int. Symp. Workload Characterization (IISWC)}, 2016, pp. 1--10, doi: 10.1109/IISWC.2016.7581261.
+\bibitem{schroeder} B. Schroeder, A. Wierman, and M. Harchol-Balter, ``Open versus closed: A cautionary tale,'' in \textit{Proc. 3rd USENIX Symp. Networked Systems Design and Implementation (NSDI)}, 2006, pp. 239--252.
+\bibitem{georges} A. Georges, D. Buytaert, and L. Eeckhout, ``Statistically rigorous Java performance evaluation,'' in \textit{Proc. 22nd ACM SIGPLAN Conf. Object-Oriented Programming, Systems, Languages, and Applications (OOPSLA)}, 2007, pp. 57--76, doi: 10.1145/1297027.1297033.
+\bibitem{k6} Grafana Labs, ``Constant arrival rate,'' documentação do k6. [Online]. Disponível: \url{https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/}
+\bibitem{pgss} PostgreSQL Global Development Group, ``pg\_stat\_statements,'' documentação do PostgreSQL 16. [Online]. Disponível: \url{https://www.postgresql.org/docs/16/pgstatstatements.html}
+\bibitem{repo} N. Alexandre e T. Ribeiro, ``ti-clinica: benchmark de cache-aside,'' 2026. [Online]. Disponível: \url{https://github.com/alexandrenuno383-afk/ti-clinica}
+\end{thebibliography}
+\end{document}
