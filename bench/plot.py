@@ -52,9 +52,10 @@ def plot_latency(groups, output_dir):
         axis.set_xticks(positions, [f"{hit}%" for hit in HIT_RATES])
         axis.set_xlabel("Taxa de acerto alvo", fontsize=8)
         style_axis(axis)
-        axis.legend(frameon=False, fontsize=7, loc="upper right")
 
-    fig.tight_layout(w_pad=1.3)
+    fig.tight_layout(w_pad=1.3, rect=(0, 0, 1, 0.93))
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="upper center", ncols=2)
     fig.savefig(output_dir / "fig1_latencia.png", dpi=300, facecolor="white", bbox_inches="tight")
     plt.close(fig)
 
@@ -79,7 +80,7 @@ def plot_sql(groups, output_dir):
     axis.set_ylabel("Consultas SQL por pedido", fontsize=8)
     axis.set_xlabel("Taxa de acerto alvo", fontsize=8)
     axis.set_xticks(positions, [f"{hit}%" for hit in HIT_RATES])
-    axis.legend(frameon=False, fontsize=7)
+    axis.legend(frameon=False, fontsize=7, loc="lower center", bbox_to_anchor=(0.5, 1), ncols=2)
     style_axis(axis)
     fig.tight_layout()
     fig.savefig(output_dir / "fig2_sql.png", dpi=300, facecolor="white", bbox_inches="tight")

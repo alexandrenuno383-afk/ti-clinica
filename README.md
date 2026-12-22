@@ -40,7 +40,7 @@ bash bench/run_all.sh
 São 120 corridas: 20 repetições de A/B com 0 %, 80 % e 99 % de acertos, a 50 pedidos/s, por
 ordem aleatória dentro de cada repetição. **O número de repetições fica decidido antes de
 medir**; parar quando o resultado agrada enviesa-o. Cada corrida mede 2 minutos e pode levar
-vários na máquina do grupo, por isso o total é de 5 a 14 horas. Pode interromper-se com Ctrl+C e
+vários na máquina do grupo, por isso o total demora várias horas. Pode interromper-se com Ctrl+C e
 voltar a lançar: as corridas já registadas são saltadas.
 
 Para experimentar tudo em poucos minutos, sem valor para o artigo:
@@ -51,8 +51,7 @@ RESULTS_DIR=pilot REPS=1 WARMUP_S=5 MEASURE_S=30 bash bench/run_all.sh
 
 ## Ambiente de medição
 
-A máquina do grupo. As versões do Docker e as imagens são as da primeira versão do estudo;
-confirmar antes de publicar as novas medições:
+A máquina do grupo:
 
 - CPU: AMD Ryzen 5 5500U with Radeon Graphics; 6 núcleos físicos, 2 threads por núcleo.
 - CPUs visíveis no WSL (`nproc`): 12.
@@ -61,10 +60,10 @@ confirmar antes de publicar as novas medições:
 - Windows: `wsl.exe --version` não ficou acessível neste terminal, por isso a versão do
   Windows não foi confirmada.
 - Docker Client e Server: 29.8.1.
-- Imagens: PostgreSQL 18.6 (`postgres:18.6`), Redis 8.10.3 (`redis:8.10.3`), k6 2.3.0
-  (`grafana/k6:2.3.0`), Python 3.14.10 (base `python:3.14-slim`).
-- Pacotes da aplicação: Django 6.1.3, djangorestframework 3.18.3, psycopg 3.3.8,
-  django-redis 7.0.0 e Gunicorn 26.2.0. O `requirements.txt` fixa estas versões.
+- Imagens: `postgres:16`, `redis:7-alpine`, `grafana/k6:2.3.0` e a do backend da clínica
+  (`python:3.13-slim`), com 3 processos do Gunicorn.
+- Pacotes da clínica, fixados no `uv.lock` dela: Django 5.2.18, djangorestframework 3.18.3,
+  psycopg 3.3.6, redis 8.2.1 e Gunicorn 23.0.0.
 - Análise: Matplotlib 3.11.2, fixado separadamente em `requirements-analysis.txt`.
 
 ## Análise
@@ -85,7 +84,44 @@ reduções e o intervalo de confiança de 95 % (t de Student). A conclusão sai 
 
 ## Resultados
 
-**As medições do endpoint da clínica ainda não foram feitas.**
+Medidos a 22/12/2026 na máquina do grupo: 120 corridas de 2 minutos, 20 repetições por condição
+(`data/results-clinica.csv`). Redução do p95 da variante B em relação à A, por pares da mesma
+repetição:
+
+| Acerto | p95 A (mediana) | p95 B (mediana) | Redução média | IC 95 % | Previsão | Veredicto |
+|---:|---:|---:|---:|---:|---|---|
+| 0 % | 29,6 ms | 31,4 ms | −2,2 % | −8,1 a 3,7 | | |
+| 80 % | 29,8 ms | 28,7 ms | 6,0 % | 2,7 a 9,2 | entre 0 e 50 % | confirmada |
+| 99 % | 30,8 ms | 20,8 ms | 33,2 % | 30,5 a 35,9 | pelo menos 50 % | **rejeitada** |
+
+**A hipótese é rejeitada:** com 99 % de acertos a cache reduz o p95 em cerca de um terço, e o
+intervalo fica todo abaixo dos 50 %. Com 80 % a redução existe, mas é pequena.
+
+- **Porque não chega aos 50 %:** num acerto continuam a correr a autenticação e o papel (2 das 5
+  queries) e o resto do ciclo do Django. O estudo não separou o tempo de cada parte.
+- **Porque o p95 quase não melhora com 80 %:** 1 em cada 5 pedidos falha a cache, por isso o p95
+  cai num pedido que falhou. O p50, que cai num acerto, desce 30,4 % (IC 29,7 a 31,1).
+- **Com 0 %** o p50 piora 4,8 % (IC 4,1 a 5,4): é o custo de procurar e gravar na cache. No p95 o
+  intervalo apanha o zero.
+
+### Corridas perturbadas
+
+Algumas corridas foram mais lentas do que o normal, com p95 até 53 ms, e uma (`A_h0_r11`) perdeu
+6 dos 6001 pedidos. Nenhuma foi retirada dos resultados acima. Os veredictos não dependem delas:
+
+| Acerto | Todas (n = 20) | Sem a repetição 11 (n = 19) | Sem os pares com p95 mais de 10 % acima da mediana |
+|---:|---:|---:|---:|
+| 0 % | −2,2 (−8,1 a 3,7) | −3,9 (−8,9 a 1,0) | −6,5 (−8,4 a −4,6), n = 15 |
+| 80 % | 6,0 (2,7 a 9,2) | 6,2 (2,8 a 9,6) | 3,1 (1,7 a 4,4), n = 16 |
+| 99 % | 33,2 (30,5 a 35,9) | 32,3 (30,3 a 34,4) | 31,3 (29,9 a 32,8), n = 17 |
+
+### Limites
+
+Um só portátil, com o cliente e o servidor na mesma máquina; 50 pedidos/s; um endpoint; sem
+escritas, por isso não se mediu o custo de invalidar a cache. As percentagens não se generalizam
+a outros endpoints.
+
+![Latência p50 e p95 por variante](figures/clinica/fig1_latencia.png)
 
 ### Primeira versão do estudo
 
