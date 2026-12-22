@@ -73,10 +73,13 @@ A máquina do grupo:
 python3 -m venv .venv-analysis
 . .venv-analysis/bin/activate
 pip install -r requirements-analysis.txt
-cp results-clinica/results.csv data/results-clinica.csv
 python3 bench/summarize.py data/results-clinica.csv --summary data/summary-clinica.csv
 python3 bench/plot.py data/results-clinica.csv --figures figures/clinica
 ```
+
+Estes comandos refazem as tabelas e as figuras do artigo. Para analisar corridas próprias, troca-se
+`data/results-clinica.csv` por `results-clinica/results.csv`, e as saídas por outros caminhos
+(por exemplo `--summary results-clinica/summary.csv --figures results-clinica/figures`).
 
 `summarize.py` calcula a redução do p95 em cada par A/B da mesma repetição, a média das
 reduções e o intervalo de confiança de 95 % (t de Student). A conclusão sai do intervalo:
@@ -86,7 +89,7 @@ reduções e o intervalo de confiança de 95 % (t de Student). A conclusão sai 
 ## Resultados
 
 Medidos a 22/12/2026 na máquina do grupo: 120 corridas de 2 minutos, 20 repetições por condição
-(`data/results-clinica.csv`). Redução do p95 da variante B em relação à A, por pares da mesma
+(`data/results-clinica.csv`; a saída original do k6 está em `data/corridas-clinica/`). Redução do p95 da variante B em relação à A, por pares da mesma
 repetição:
 
 | Acerto | p95 A (mediana) | p95 B (mediana) | Redução média | IC 95 % | Previsão | Veredicto |
