@@ -11,8 +11,8 @@ from matplotlib.ticker import FuncFormatter
 from analysis_data import HIT_RATES, describe, load_results, metric_values
 from summarize import ic95, paired_rows
 
-DEFAULT_INPUT = "data/results-final.csv"
-OUTPUT_DIR = Path("figures")
+DEFAULT_INPUT = "data/results-clinica.csv"
+OUTPUT_DIR = Path("figures/clinica")
 COLORS = {"A": "#35618f", "B": "#d1762f"}
 
 

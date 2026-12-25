@@ -8,6 +8,7 @@ from statistics import mean, median, stdev
 METRICS = {
     "p50": "p50_ms",
     "p95": "p95_ms",
+    "p99": "p99_ms",
     "avg": "avg_ms",
     "sql_per_req": "sql_per_req",
 }

@@ -4,10 +4,10 @@ import math
 import statistics
 from pathlib import Path
 
-from analysis_data import HIT_RATES, VARIANTS, describe, load_results, metric_values
+from analysis_data import HIT_RATES, METRICS, VARIANTS, describe, load_results, metric_values
 
-DEFAULT_INPUT = "data/results-final.csv"
-SUMMARY_PATH = Path("data/summary.csv")
+DEFAULT_CLINICA = "data/results-clinica.csv"
+SUMMARY_PATH = Path("data/summary-clinica.csv")
 
 
 def iqr(values):
@@ -57,9 +57,31 @@ def paired_rows(groups, hit):
     return [rows for _, rows in sorted(by_rep.items()) if all(v in rows for v in VARIANTS)]
 
 
+def reducoes(pares, metrica):
+    """Redução percentual de B em relação a A, em cada par."""
+    campo = METRICS[metrica]
+    return [100 * (1 - float(p["B"][campo]) / float(p["A"][campo])) for p in pares]
+
+
+def print_reducoes(groups):
+    print("\nRedução média (%) por percentil, com IC de 95 %, e diferença média em ms")
+    for hit in HIT_RATES:
+        pares = paired_rows(groups, hit)
+        if len(pares) < 2:
+            continue
+        for metrica in ("p50", "p95", "p99"):
+            r, campo = reducoes(pares, metrica), METRICS[metrica]
+            ms = statistics.mean(float(p["A"][campo]) - float(p["B"][campo]) for p in pares)
+            ic = ic95(r)
+            print(
+                f"{hit:>6}% {metrica} {statistics.mean(r):>6.1f}  [{ic[0]:.1f}; {ic[1]:.1f}]"
+                f"  {ms:>5.1f} ms"
+            )
+
+
 def write_summary_csv(groups, path):
     fields = ["hit_target", "variant", "n"]
-    for metric in ("p50", "p95", "avg"):
+    for metric in ("p50", "p95", "p99", "avg"):
         fields.extend(f"{metric}_{stat}_ms" for stat in ("mean", "std", "median"))
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +92,7 @@ def write_summary_csv(groups, path):
             for variant in VARIANTS:
                 rows = groups.get((hit, variant), [])
                 result = {"hit_target": hit, "variant": variant, "n": len(rows)}
-                for metric in ("p50", "p95", "avg"):
+                for metric in ("p50", "p95", "p99", "avg"):
                     stats = describe(metric_values(rows, metric))
                     for stat in ("mean", "std", "median"):
                         value = stats[stat]
@@ -128,6 +150,7 @@ def print_descriptive_table(groups):
         f"{'acerto':>7} {'var':>4} {'n':>2} "
         f"{'p50 média':>10} {'DP':>8} {'mediana':>9} "
         f"{'p95 média':>10} {'DP':>8} {'mediana':>9} "
+        f"{'p99 média':>10} {'DP':>8} {'mediana':>9} "
         f"{'avg média':>10} {'DP':>8} {'mediana':>9}"
     )
     for hit in HIT_RATES:
@@ -135,25 +158,26 @@ def print_descriptive_table(groups):
             rows = groups.get((hit, variant), [])
             if not rows:
                 continue
-            stats = {metric: describe(metric_values(rows, metric)) for metric in ("p50", "p95", "avg")}
+            stats = {metric: describe(metric_values(rows, metric)) for metric in ("p50", "p95", "p99", "avg")}
             print(
                 f"{hit:>6}% {variant:>4} {len(rows):>2} "
                 + " ".join(
                     f"{stats[m]['mean']:>9.3f} {stats[m]['std']:>8.3f} "
                     f"{stats[m]['median']:>9.3f}"
-                    for m in ("p50", "p95", "avg")
+                    for m in ("p50", "p95", "p99", "avg")
                 )
             )
 
 
 def main():
     parser = argparse.ArgumentParser(description="Resume os resultados do benchmark.")
-    parser.add_argument("input", nargs="?", default=DEFAULT_INPUT)
+    parser.add_argument("input", nargs="?", default=DEFAULT_CLINICA)
     parser.add_argument("--summary", type=Path, default=SUMMARY_PATH)
     args = parser.parse_args()
 
     groups = load_results(args.input)
     print_existing_table(groups)
+    print_reducoes(groups)
     print_descriptive_table(groups)
     write_summary_csv(groups, args.summary)
     print(f"\nResumo detalhado gravado em {args.summary}")
