@@ -27,7 +27,7 @@ A22607558}}
 \maketitle
 
 \begin{abstract}
-Este trabalho mede se vale a pena guardar em Redis, com a estratégia cache-aside, a resposta de um endpoint real de uma aplicação de gestão de uma clínica veterinária: a lista dos animais de um cliente. A hipótese previa uma redução do percentil 95 (p95) da latência de pelo menos 50\,\% com 99\,\% de acertos na cache, e uma redução positiva, mas inferior a 50\,\%, com 80\,\%. Comparámos o endpoint sem cache e com cache, com 10\,000 clientes sintéticos e 50 pedidos por segundo, em 120 corridas de dois minutos (20 repetições por condição). Com 99\,\% de acertos, o p95 desceu em média 33,2\,\% (intervalo de confiança de 95\,\%: 30,5 a 35,9), pelo que a hipótese é rejeitada. Com 80\,\%, desceu 6,0\,\% (2,7 a 9,2). Sem acertos, o p50 aumentou em média 4,8\,\% (4,1 a 5,4), e no p95 não se pode concluir que haja diferença. Mesmo num acerto, cada pedido continua a verificar o utilizador e o papel na base de dados, trabalho que esta cache não evita. Nas condições medidas, os resultados não justificam introduzir a cache neste endpoint.
+Este trabalho mede se vale a pena guardar em Redis, com a estratégia cache-aside, a resposta de um endpoint real de uma clínica veterinária: a lista dos animais de um cliente. A hipótese previa uma redução do percentil 95 (p95) da latência de pelo menos 50\,\% com 99\,\% de acertos na cache, e uma redução positiva, mas inferior a 50\,\%, com 80\,\%. Comparámos o endpoint com e sem cache, com 10\,000 clientes sintéticos e 50 pedidos por segundo, em 120 corridas de dois minutos (20 repetições por condição). Com 99\,\% de acertos, o p95 desceu em média 33,2\,\% (intervalo de confiança de 95\,\%: 30,5 a 35,9), pelo que a hipótese é rejeitada. Com 80\,\%, desceu 6,0\,\% (2,7 a 9,2). Na condição de controlo (0\,\% de acertos alvo, 0,02\,\% efetivos), o p50 aumentou em média 4,8\,\% (4,1 a 5,4), e no p95 não se pode concluir que haja diferença. Mesmo num acerto, cada pedido continua a verificar o utilizador e o papel na base de dados, trabalho que esta cache não evita. Nas condições medidas, os resultados não justificam introduzir a cache neste endpoint.
 \end{abstract}
 \begin{IEEEkeywords}
 Redis, PostgreSQL, Django, cache-aside, latência p95, benchmarking
@@ -181,16 +181,16 @@ Um valor positivo é uma melhoria. Das 20 reduções calcula-se a média e o int
 \end{itemize}
 Este critério substitui o do rascunho, que comparava a mediana de cinco repetições com o limiar sem considerar a incerteza. Ficou escrito no repositório antes das medições finais.
 
-Depois de ver os resultados, acrescentámos duas verificações de robustez, que não alteram o critério. A primeira é um intervalo por \textit{bootstrap} emparelhado, do tipo BCa, com 20\,000 reamostragens dos 20 pares. Não supõe que as reduções seguem uma distribuição normal e corrige a assimetria \cite{efron}. A segunda repete a análise sem as corridas perturbadas.
+Depois de ver os resultados, acrescentámos duas verificações de robustez, que não alteram o critério. A primeira é um intervalo por \textit{bootstrap} emparelhado, do tipo BCa, com 20\,000 reamostragens dos 20 pares e semente fixa (42), para dar sempre os mesmos valores. Não supõe que as reduções seguem uma distribuição normal e corrige a assimetria \cite{efron}. A segunda repete a análise sem as corridas perturbadas.
 
 \section{Resultados}
 \subsection{Validade das corridas}
 As 120 corridas somam 720\,114 pedidos, sem nenhum erro HTTP. Em 119 não houve pedidos perdidos. Na restante (variante A, 0\,\% de acertos, repetição 11), perderam-se 6 pedidos.
 
-As taxas de acerto reais foram de 98,9\,\%, 79,85\,\% e 0,02\,\%, iguais em todas as repetições. Os 0,02\,\% correspondem a um único acerto em cada corrida. A explicação está na contagem do k6: em 120 segundos a 50 por segundo lança 6001 pedidos, e não 6000. Pela mesma razão, o aquecimento lança um pedido a mais, e o primeiro cliente da medição repete o último do aquecimento.
+Para as taxas de acerto alvo de 99\,\%, 80\,\% e 0\,\%, as taxas efetivas foram de 98,9\,\%, 79,85\,\% e 0,02\,\%, iguais em todas as repetições. Os 0,02\,\% correspondem a um único acerto em cada corrida. A explicação está na contagem do k6: em 120 segundos a 50 por segundo lança 6001 pedidos, e não 6000. Pela mesma razão, o aquecimento lança um pedido a mais, e o primeiro cliente da medição repete o último do aquecimento.
 
 \subsection{Consultas à base de dados}
-A variante A fez sempre 5 consultas por pedido. A variante B fez 5,00 sem acertos, 2,60 com 80\,\% e 2,03 com 99\,\%. São os valores esperados pela Tabela~\ref{tab:queries}: com uma taxa de acerto $h$, a variante B deve fazer $5 - 3h$ consultas. A Fig.~\ref{fig:sql} mostra-os. A cache funcionou como desenhada, e com 99\,\% de acertos a base de dados recebeu menos 59\,\% de consultas.
+A variante A fez sempre 5 consultas por pedido. A variante B fez 5,00 na condição de controlo, 2,60 com 80\,\% e 2,03 com 99\,\%. São os valores esperados pela Tabela~\ref{tab:queries}: com uma taxa de acerto $h$, a variante B deve fazer $5 - 3h$ consultas. A Fig.~\ref{fig:sql} mostra-os. A cache funcionou como desenhada, e com 99\,\% de acertos a base de dados recebeu menos 59\,\% de consultas.
 
 \begin{figure}[tb]
 \centering
@@ -208,7 +208,7 @@ A Tabela~\ref{tab:lat} e a Fig.~\ref{fig:lat} apresentam as latências. A Tabela
 \centering
 \begin{tabular}{@{}rcrrr@{}}
 \toprule
-Acerto & Var. & \multicolumn{1}{c}{p50} & \multicolumn{1}{c}{p95} & \multicolumn{1}{c}{p99}\\
+Acerto alvo & Var. & \multicolumn{1}{c}{p50} & \multicolumn{1}{c}{p95} & \multicolumn{1}{c}{p99}\\
 \midrule
 0\,\% & A & 26,8 (0,4) & 32,1 (5,9) & 58,9 (90,2)\\
  & B & 28,1 (0,3) & 32,2 (2,4) & 41,1 (8,7)\\
@@ -234,7 +234,7 @@ Acerto & Var. & \multicolumn{1}{c}{p50} & \multicolumn{1}{c}{p95} & \multicolumn
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}rccc@{}}
 \toprule
-Acerto & p50 & p95 & p99\\
+Acerto alvo & p50 & p95 & p99\\
 \midrule
 0\,\% & $-$4,8 & $-$2,2 & $-$3,9\\
  & [$-$5,4; $-$4,1] & [$-$8,1; 3,7] & [$-$21,0; 13,3]\\
@@ -257,7 +257,7 @@ Acerto & p50 & p95 & p99\\
 
 \textbf{Com 80\,\% de acertos}, o p95 desceu 6,0\,\% (IC 2,7 a 9,2), cerca de 2~ms. O intervalo fica entre 0 e 50\,\%, por isso esta parte é \textbf{confirmada}. O p50 desceu muito mais: 30,4\,\%.
 
-\textbf{Sem acertos}, o p50 piorou 4,8\,\% (IC 4,1 a 5,4), cerca de 1,3~ms, em todos os pares. No p95, o intervalo inclui o zero, e não se pode afirmar que haja diferença.
+\textbf{Na condição de controlo}, o p50 piorou 4,8\,\% (IC 4,1 a 5,4), cerca de 1,3~ms, em todos os pares. No p95, o intervalo inclui o zero, e não se pode afirmar que haja diferença.
 
 Como a previsão principal falhou, a hipótese no seu conjunto é rejeitada.
 
@@ -271,7 +271,7 @@ A distribuição das reduções é assimétrica: alguns pares têm reduções mu
 \setlength{\tabcolsep}{3.5pt}
 \begin{tabular}{@{}rccccc@{}}
 \toprule
-Acerto & Média & Mediana & IQR & IC t & IC BCa\\
+Acerto alvo & Média & Mediana & IQR & IC t & IC BCa\\
 \midrule
 0\,\% & $-$2,2 & $-$5,3 & 5,5 & [$-$8,1; 3,7] & [$-$6,6; 4,8]\\
 80\,\% & 6,0 & 2,9 & 5,8 & [2,7; 9,2] & [3,7; 10,2]\\
@@ -292,7 +292,7 @@ Algumas corridas da variante A foram bastante mais lentas do que as outras, com 
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}rccc@{}}
 \toprule
-Acerto & Todos os pares & Sem a rep. 11 & Sem os lentos\\
+Acerto alvo & Todos os pares & Sem a rep. 11 & Sem os lentos\\
 \midrule
 0\,\% & $-$2,2 & $-$3,9 & $-$6,5\\
  & [$-$8,1; 3,7] & [$-$8,9; 1,0] & [$-$8,4; $-$4,6]\\
@@ -309,11 +309,11 @@ n & 20, 20, 20 & 19, 19, 19 & 15, 16, 17\\
 \footnotesize Os valores de n seguem a ordem 0\,\%, 80\,\% e 99\,\%.
 \end{table}
 
-A Tabela~\ref{tab:sens} mostra que as duas decisões se mantêm. Mostra também que as corridas lentas, quase todas da variante A, favoreciam a cache: sem elas, o ganho com 80\,\% desce para metade, e sem acertos a perda no p95 torna-se clara.
+A Tabela~\ref{tab:sens} mostra que as duas decisões se mantêm. Mostra também que as corridas lentas, quase todas da variante A, favoreciam a cache: sem elas, o ganho com 80\,\% desce para metade, e na condição de controlo a perda no p95 torna-se clara.
 
 \section{Discussão}
 \subsection{Porque não se chegou aos 50\,\%}
-Com 99\,\% de acertos, o pedido típico passa de 27,0 para 18,3~ms. A diferença média entre as duas variantes é de 8,6~ms. Resulta de tudo o que a cache evita (três das cinco consultas e a construção do JSON), menos o que ela acrescenta (o acesso ao Redis). Não foi possível separar o contributo de cada parte. Os 18,3~ms que ficam incluem receber o pedido, validar o token, ler o utilizador e o papel na base de dados, aceder ao Redis e devolver a resposta.
+Com 99\,\% de acertos, o p50 passa de 27,0 para 18,3~ms. Nesta métrica, a diferença média entre as duas variantes é de 8,6~ms. Resulta de tudo o que a cache evita (três das cinco consultas e a construção do JSON), menos o que ela acrescenta (o acesso ao Redis). Não foi possível separar o contributo de cada parte. Os 18,3~ms que ficam incluem receber o pedido, validar o token, ler o utilizador e o papel na base de dados, aceder ao Redis e devolver a resposta.
 
 Para reduzir a latência típica a metade, a cache teria de poupar cerca de 13,5~ms por pedido, e poupou 8,6. Faltaram perto de 5~ms, que teriam de vir do trabalho que fica. Evitar 59\,\% das consultas não reduziu a latência 59\,\%, porque o tempo do pedido não é só tempo de base de dados. A hipótese não considerou essa parte.
 
@@ -335,7 +335,7 @@ Os dados do rascunho foram analisados de novo com o critério atual (Tabela~\ref
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}rcc@{}}
 \toprule
-Acerto & Rascunho (n = 5) & Final (n = 20)\\
+Acerto alvo & Rascunho (n = 5) & Final (n = 20)\\
 \midrule
 0\,\% & $-$22,3 [$-$23,7; $-$21,0] & $-$2,2 [$-$8,1; 3,7]\\
 80\,\% & $-$2,3 [$-$7,4; 2,8] & 6,0 [2,7; 9,2]\\
@@ -353,7 +353,7 @@ As duas versões não se comparam diretamente, porque mudaram o endpoint, a apli
 \item \textbf{Depende de uma taxa de acerto que não conhecemos.} O ganho só é claro com 99\,\% de acertos, e não há dados de utilização real que permitam estimar a taxa que a clínica teria.
 \item \textbf{Traz a invalidação.} Criar, editar, arquivar ou apagar um animal obrigaria a limpar a resposta guardada. Mudar o nome do dono também, porque esse nome aparece na lista. Esquecer um destes casos mostraria dados errados. Alargar a cache aos outros papéis obrigaria ainda a incluir na chave quem faz o pedido, o que baixaria a taxa de acerto.
 \end{itemize}
-Há ainda uma alternativa mais barata, que é melhorar a própria consulta. Noutra lista do projeto, a das consultas marcadas, reescrever o cálculo do total reduziu a mediana de 411 para 96~ms, sem serviços novos nem dados desatualizados \cite{clinica}. Essa medição foi feita noutras condições e não se compara diretamente com esta, mas mostra por onde convém começar.
+Há ainda uma alternativa mais barata, que é melhorar a própria consulta. Noutra lista do projeto, a das consultas marcadas, reescrever o cálculo do total reduziu a mediana de 411 para 96~ms, sem serviços novos nem dados desatualizados. A medição está em \path{docs/ficha-06.md}, no repositório da clínica \cite{clinica}. Essa medição foi feita noutras condições e não se compara diretamente com esta, mas mostra por onde convém começar.
 
 Os dados que podiam mudar a decisão são o padrão de acesso real e a carga sobre a base de dados. Mudaria, por exemplo, se a mesma resposta fosse pedida muitas vezes, se a consulta fosse bem mais pesada ou se a base de dados estivesse no limite. Neste último caso, a redução de 5 para 2 consultas por pedido podia justificar a cache mesmo com pouco ganho na latência. Os números também apontam outro caminho a estudar: as duas consultas de autenticação e papel existem em todos os pedidos da aplicação, e não só neste.
 
