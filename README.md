@@ -31,6 +31,16 @@ bash bench/obter_clinica.sh && docker compose up -d --build && bash bench/prepar
 mesmos, e confirma que A e B dão a mesma resposta. Os clientes 1–1000 são o conjunto quente;
 os restantes usam-se uma só vez por corrida. A cache guarda o JSON durante 300 segundos.
 
+### Segurança da cache
+
+A cache só é usada nos pedidos de um gestor com `?dono=` e mais nada, porque o que se vê depende do
+papel. Os testes enchem-na com um pedido do gestor e confirmam que os outros papéis continuam a
+receber só o que podem ver:
+
+```sh
+docker compose exec -e LOG_LEVEL=CRITICAL web python manage.py test estudo
+```
+
 ## Corridas
 
 ```sh
@@ -74,12 +84,23 @@ python3 -m venv .venv-analysis
 . .venv-analysis/bin/activate
 pip install -r requirements-analysis.txt
 python3 bench/summarize.py data/results-clinica.csv --summary data/summary-clinica.csv
+python3 bench/robustness.py data/results-clinica.csv
 python3 bench/plot.py data/results-clinica.csv --figures figures/clinica
 ```
 
-Estes comandos refazem as tabelas e as figuras do artigo. Para analisar corridas próprias, troca-se
+Estes comandos refazem todas as tabelas de resultados e as figuras do artigo. Só o `plot.py`
+precisa do Matplotlib. Com os dados do artigo, as reduções médias do p95 têm de dar **−2,2 %**
+(0 % de acertos), **6,0 %** (80 %) e **33,2 %** (99 %).
+ Para analisar corridas próprias, troca-se
 `data/results-clinica.csv` por `results-clinica/results.csv`, e as saídas por outros caminhos
 (por exemplo `--summary results-clinica/summary.csv --figures results-clinica/figures`).
+
+| No artigo | Script |
+|---|---|
+| Latências, reduções com IC e consultas SQL | `summarize.py` |
+| Mediana, IQR, bootstrap BCa e corridas perturbadas | `robustness.py` |
+| Resultados do rascunho | `summarize.py data/results-final.csv --summary data/summary.csv` |
+| Figuras | `plot.py` |
 
 `summarize.py` calcula a redução do p95 em cada par A/B da mesma repetição, a média das
 reduções e o intervalo de confiança de 95 % (t de Student). A conclusão sai do intervalo:
